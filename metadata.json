@@ -1,0 +1,6 @@
+{
+  "name": "الساعة الناطقة",
+  "description": "ساعة ناطقة باللغة العربية تعلن الوقت تلقائيًا كل ساعة بصوت واضح وجميل، مصممة لتعمل بسلاسة والهاتف في الجيب مع وضع الجيب وساعات الهدوء.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
