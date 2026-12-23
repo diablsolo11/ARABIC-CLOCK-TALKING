@@ -115,6 +115,7 @@ export default function App() {
   });
 
   const lastTriggeredSlotRef = useRef<string | null>(null);
+  const speechSourceRef = useRef<AnnouncementLogEntry['source'] | null>(null);
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
 
@@ -131,14 +132,14 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Monitor native Android ringer mode: silence clock speech whenever phone is in silent/vibrate mode
+  // Monitor native Android ringer mode: silence automatic clock announcements when phone is in silent/vibrate mode
   useEffect(() => {
     const applyStatus = (status: DeviceRingerStatus) => {
       setDeviceRingerStatus(status);
-      if (!status.isNormal) {
+      if (!status.isNormal && speechSourceRef.current === 'auto') {
         stopCurrentSpeech();
+        speechSourceRef.current = null;
         setIsSpeaking(false);
-        setPreviewingVoiceId(null);
       }
     };
 
@@ -182,8 +183,10 @@ export default function App() {
     }
   }, [history]);
 
-  // Precision exact-second UI clock ticker: keeps digital digits and analog hands 100% in sync while visible
+  // Precision exact-second UI clock ticker: keeps digital digits and analog hands 100% in sync while clock is visible
   useEffect(() => {
+    if (settingsOpen) return;
+
     let timeoutId: number | null = null;
     let active = true;
 
@@ -221,7 +224,7 @@ export default function App() {
       stopTicker();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [settingsOpen]);
 
   // Allow Escape key to return from settings back to the clock
   useEffect(() => {
@@ -246,17 +249,20 @@ export default function App() {
 
   const selectedVoice = useMemo(() => getVoicePersona(settings.voice), [settings.voice]);
 
+  const nextChimeMs = nextChime?.getTime() ?? null;
+
   // Preload only the single upcoming announcement clips for minimal memory usage
   useEffect(() => {
-    if (!nextChime) return;
+    if (nextChimeMs === null) return;
+    const target = new Date(nextChimeMs);
     const urls = buildClipUrlsForTime(
-      nextChime.getHours(),
-      nextChime.getMinutes(),
+      target.getHours(),
+      target.getMinutes(),
       settings.voice,
       settings.phraseStyle
     );
     void preloadClips(urls);
-  }, [nextChime, settings.voice, settings.phraseStyle]);
+  }, [nextChimeMs, settings.voice, settings.phraseStyle]);
 
   const appendHistory = useCallback((entry: Omit<AnnouncementLogEntry, 'id'>) => {
     setHistory((prev) =>
@@ -286,27 +292,33 @@ export default function App() {
       sampleDate.setHours(hour24, minute, 0, 0);
       const phrase = buildArabicTimePhrase(sampleDate, { phraseStyle: s.phraseStyle });
 
+      speechSourceRef.current = options.source;
       setIsSpeaking(true);
       try {
-        const liveRinger = await getDeviceRingerStatus();
-        setDeviceRingerStatus(liveRinger);
-        if (!liveRinger.isNormal) {
-          stopCurrentSpeech();
-          return;
-        }
-
+        // Unlock Web Audio synchronously before any async work
         unlockAudioEngine();
+
+        if (options.source === 'auto') {
+          const liveRinger = await getDeviceRingerStatus();
+          setDeviceRingerStatus(liveRinger);
+          if (!liveRinger.isNormal) {
+            stopCurrentSpeech();
+            return;
+          }
+        }
 
         if (options.withChime !== false && s.chime !== 'none') {
           await playPreChime(s.chime, s.volume);
         }
 
-        // Re-check right before speaking in case user muted the phone during the pre-chime
-        const ringerAfterChime = await getDeviceRingerStatus();
-        setDeviceRingerStatus(ringerAfterChime);
-        if (!ringerAfterChime.isNormal) {
-          stopCurrentSpeech();
-          return;
+        if (options.source === 'auto') {
+          // Re-check right before speaking in case user muted the phone during the pre-chime
+          const ringerAfterChime = await getDeviceRingerStatus();
+          setDeviceRingerStatus(ringerAfterChime);
+          if (!ringerAfterChime.isNormal) {
+            stopCurrentSpeech();
+            return;
+          }
         }
 
         await playEmbeddedOfflineTime({
@@ -327,7 +339,10 @@ export default function App() {
           minute,
           source: options.source,
         });
+      } catch {
+        // Prevent preview/auto playback failures from leaving speaking state stuck
       } finally {
+        speechSourceRef.current = null;
         setIsSpeaking(false);
         setPreviewingVoiceId(null);
       }
@@ -442,12 +457,14 @@ export default function App() {
     const nextEnabled = !settings.enabled;
     if (nextEnabled) {
       unlockAudioEngine();
+      void getDeviceRingerStatus().then(setDeviceRingerStatus);
       const d = new Date();
       if (d.getMinutes() % settings.interval === 0) {
         lastTriggeredSlotRef.current = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()} ${d.getHours()}:${d.getMinutes()}`;
       }
     } else {
       stopCurrentSpeech();
+      speechSourceRef.current = null;
       setIsSpeaking(false);
     }
     updateSettings({ enabled: nextEnabled });
@@ -467,10 +484,6 @@ export default function App() {
   );
 
   const handlePreviewChime = useCallback(async (chimeId: ChimeId) => {
-    const liveRinger = await getDeviceRingerStatus();
-    setDeviceRingerStatus(liveRinger);
-    if (!liveRinger.isNormal) return;
-
     unlockAudioEngine();
     setPreviewingChimeId(chimeId);
     try {
@@ -522,7 +535,7 @@ export default function App() {
         onAcknowledge={handleDismissUpdates}
       />
 
-      <div className="min-h-[100dvh] w-full flex flex-col emerald-app-bg text-[var(--ink)] app-smooth-enter overflow-x-hidden">
+      <div className="min-h-[100dvh] w-full flex flex-col emerald-app-bg text-[var(--ink)]">
         {/* Clean Minimal Top Bar with Settings button */}
         <header className="sticky top-0 z-30 pt-safe border-b border-[var(--border)] bg-[var(--canvas)]/90 backdrop-blur-md">
           <div className="max-w-4xl mx-auto h-[58px] sm:h-[64px] px-safe flex items-center justify-between gap-3">
@@ -612,11 +625,11 @@ export default function App() {
 
                 {/* Clean subtle single-line status */}
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--ink-muted)] text-center">
-                  {!deviceRingerStatus.isNormal ? (
+                  {settings.enabled && !deviceRingerStatus.isNormal ? (
                     <span className="text-[var(--accent)] font-medium">
                       {deviceRingerStatus.mode === 'vibrate'
-                        ? 'الهاتف في وضع الاهتزاز · تتوقف الساعة عن النطق حتى يعود للوضع العام'
-                        : 'الهاتف في وضع الصامت · تتوقف الساعة عن النطق حتى يعود للوضع العام'}
+                        ? 'مفعّل · الهاتف في وضع الاهتزاز (تتوقف الساعة حتى يعود للوضع العام)'
+                        : 'مفعّل · الهاتف في وضع الصامت (تتوقف الساعة حتى يعود للوضع العام)'}
                     </span>
                   ) : (
                     <>
@@ -679,14 +692,6 @@ export default function App() {
                   </p>
                 </div>
               </div>
-
-              {!deviceRingerStatus.isNormal && (
-                <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--accent-soft)]/50 px-4 py-3 text-xs sm:text-sm text-[var(--accent)]">
-                  {deviceRingerStatus.mode === 'vibrate'
-                    ? 'الهاتف حاليًا في وضع الاهتزاز؛ أعده إلى الوضع العام لتعمل الساعة والأصوات.'
-                    : 'الهاتف حاليًا في وضع الصامت؛ أعده إلى الوضع العام لتعمل الساعة والأصوات.'}
-                </div>
-              )}
 
               {/* Clean segmented switcher inside Settings */}
               <div
