@@ -1,0 +1,12 @@
+{
+  "appId": "com.redfox.arabictalkingclock",
+  "appName": "الساعة الناطقة",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#06241B"
+  }
+}

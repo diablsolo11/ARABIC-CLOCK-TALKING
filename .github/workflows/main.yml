@@ -1,0 +1,74 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Install web dependencies
+        run: npm install --legacy-peer-deps
+
+      - name: Build web assets (dist)
+        run: npm run build
+
+      - name: Add Capacitor Android platform
+        run: |
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Apply engraved gold app icon and emerald background
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick > /dev/null
+          ICON="public/icons/pwa-512x512.png"
+          MASKABLE="public/icons/pwa-maskable-512x512.png"
+          RES="android/app/src/main/res"
+          for entry in "mipmap-mdpi:48" "mipmap-hdpi:72" "mipmap-xhdpi:96" "mipmap-xxhdpi:144" "mipmap-xxxhdpi:192"; do
+            dir="${entry%%:*}"
+            size="${entry##*:}"
+            mkdir -p "$RES/$dir"
+            convert "$ICON" -resize "${size}x${size}" "$RES/$dir/ic_launcher.png"
+            convert "$ICON" -resize "${size}x${size}" "$RES/$dir/ic_launcher_round.png"
+          done
+          for entry in "mipmap-mdpi:108" "mipmap-hdpi:162" "mipmap-xhdpi:216" "mipmap-xxhdpi:324" "mipmap-xxxhdpi:432"; do
+            dir="${entry%%:*}"
+            size="${entry##*:}"
+            mkdir -p "$RES/$dir"
+            convert "$MASKABLE" -resize "${size}x${size}" "$RES/$dir/ic_launcher_foreground.png"
+          done
+          if [ -f "$RES/values/ic_launcher_background.xml" ]; then
+            sed -i 's/#FFFFFF/#07281D/gI' "$RES/values/ic_launcher_background.xml"
+          fi
+
+      - name: Build Android APK with Gradle
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ArabicTalkingClock-REDFOX-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
