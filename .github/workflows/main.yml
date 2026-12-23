@@ -36,6 +36,8 @@ jobs:
           rm -rf android
           npx cap add android
           npx cap sync android
+          mkdir -p android/app/src/main/java/com/redfox/arabictalkingclock
+          cp android-custom/RingerModePlugin.java android-custom/MainActivity.java android/app/src/main/java/com/redfox/arabictalkingclock/
 
       - name: Apply engraved gold app icon and emerald background
         run: |
@@ -60,18 +62,49 @@ jobs:
             sed -i 's/#FFFFFF/#07281D/gI' "$RES/values/ic_launcher_background.xml"
           fi
 
-      - name: Build Android APK with Gradle
+      - name: Build and Sign Android APK
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
             yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
           fi
+          mkdir -p apk-output
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Building signed Release APK..."
+            ./gradlew assembleRelease --no-daemon
+
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > release.keystore
+            BUILD_TOOLS_DIR=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+            UNSIGNED_APK="app/build/outputs/apk/release/app-release-unsigned.apk"
+            ALIGNED_APK="app/build/outputs/apk/release/app-release-aligned.apk"
+            SIGNED_APK="../apk-output/ArabicTalkingClock-REDFOX-signed.apk"
+
+            "$BUILD_TOOLS_DIR/zipalign" -v -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
+            "$BUILD_TOOLS_DIR/apksigner" sign \
+              --ks release.keystore \
+              --ks-pass "env:KEYSTORE_PASSWORD" \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass "env:KEY_PASSWORD" \
+              --out "$SIGNED_APK" \
+              "$ALIGNED_APK"
+            "$BUILD_TOOLS_DIR/apksigner" verify "$SIGNED_APK"
+            rm -f release.keystore
+          else
+            echo "Keystore secrets not fully configured; building Debug APK..."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../apk-output/ArabicTalkingClock-REDFOX-debug.apk
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: ArabicTalkingClock-REDFOX-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: apk-output/*.apk
           retention-days: 30

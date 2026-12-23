@@ -52,7 +52,7 @@ export function EntryScreen({ onComplete, onUserInteraction }: EntryScreenProps)
   return (
     <div
       onClick={handleEarlySkip}
-      className={`fixed inset-0 z-50 w-full overflow-hidden emerald-splash-bg text-[#F5F0E3] flex flex-col items-center justify-between px-4 py-5 select-none transition-all duration-500 ease-out ${
+      className={`fixed inset-0 z-50 h-[100dvh] w-full overflow-hidden emerald-splash-bg text-[#F5F0E3] flex flex-col items-center justify-between px-safe pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] select-none transition-all duration-500 ease-out ${
         exiting ? 'opacity-0 scale-[1.03] pointer-events-none' : 'opacity-100 scale-100'
       }`}
       aria-label="واجهة افتتاحية الساعة الناطقة"
@@ -60,12 +60,12 @@ export function EntryScreen({ onComplete, onUserInteraction }: EntryScreenProps)
       {/* Subtle hairline antique-gold rounded outer frame */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-3 sm:inset-5 rounded-[28px] sm:rounded-[34px] border border-[#D8B467]/22"
+        className="pointer-events-none fixed inset-[max(0.75rem,env(safe-area-inset-top))] bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:inset-5 rounded-[26px] sm:rounded-[34px] border border-[#D8B467]/22"
       />
       {/* Bottom centered gold diamond resting on the outer frame */}
       <span
         aria-hidden="true"
-        className="pointer-events-none fixed bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 translate-y-1/2 w-3.5 h-3.5 rotate-45 bg-[#D8B467] shadow-[0_0_14px_rgba(216,180,103,0.45)]"
+        className="pointer-events-none fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] sm:bottom-5 left-1/2 -translate-x-1/2 translate-y-1/2 w-3.5 h-3.5 rotate-45 bg-[#D8B467] shadow-[0_0_14px_rgba(216,180,103,0.45)]"
       />
 
       {/* Sparse delicate background gold specks */}
@@ -83,17 +83,17 @@ export function EntryScreen({ onComplete, onUserInteraction }: EntryScreenProps)
       />
 
       {/* Top breathing spacer */}
-      <div className="h-8 sm:h-12" aria-hidden="true" />
+      <div className="h-4 sm:h-10 shrink-0" aria-hidden="true" />
 
       {/* Center composition: Title + diamond divider + animated orbital rings + engraved clock emblem */}
-      <div className="relative z-10 flex flex-col items-center text-center w-full max-w-md px-4">
-        <h1 className="splash-title-enter font-display text-[clamp(2.6rem,9vw,3.6rem)] font-bold leading-tight tracking-normal text-[#F5F0E3] drop-shadow-[0_2px_14px_rgba(0,0,0,0.45)]">
+      <div className="relative z-10 flex flex-col items-center text-center w-full max-w-md px-4 my-auto">
+        <h1 className="splash-title-enter font-display text-[clamp(2.2rem,8.5vw,3.5rem)] font-bold leading-tight tracking-normal text-[#F5F0E3] drop-shadow-[0_2px_14px_rgba(0,0,0,0.45)]">
           الساعة الناطقة
         </h1>
 
         {/* Fine horizontal gold rule with hollow diamond center */}
         <div
-          className="splash-divider-enter mt-5 flex items-center justify-center gap-4 w-56 sm:w-64"
+          className="splash-divider-enter mt-4 sm:mt-5 flex items-center justify-center gap-4 w-48 sm:w-64"
           aria-hidden="true"
         >
           <span className="h-px flex-1 bg-gradient-to-l from-[#D8B467]/65 to-transparent" />
@@ -102,7 +102,7 @@ export function EntryScreen({ onComplete, onUserInteraction }: EntryScreenProps)
         </div>
 
         {/* Orbital geometric rings + deeply engraved golden clock squircle */}
-        <div className="splash-emblem-enter relative mt-10 sm:mt-12 flex items-center justify-center w-[248px] h-[248px] sm:w-[276px] sm:h-[276px]">
+        <div className="splash-emblem-enter relative mt-6 sm:mt-10 flex items-center justify-center w-[clamp(192px,54vw,268px)] h-[clamp(192px,54vw,268px)] max-h-[34dvh] max-w-[34dvh]">
           <svg
             viewBox="0 0 280 280"
             className="absolute inset-0 w-full h-full pointer-events-none"
@@ -142,7 +142,7 @@ export function EntryScreen({ onComplete, onUserInteraction }: EntryScreenProps)
           </svg>
 
           {/* Engraved golden talking clock emblem */}
-          <div className="relative z-10 w-[144px] h-[144px] sm:w-[162px] sm:h-[162px] rounded-[34px] overflow-hidden border border-[#D8B467]/38 engraved-emblem-shadow bg-[#07281E]">
+          <div className="relative z-10 w-[58%] h-[58%] rounded-[24%] overflow-hidden border border-[#D8B467]/38 engraved-emblem-shadow bg-[#07281E]">
             <img
               src="/icons/clock-emblem.png"
               alt="شعار الساعة الناطقة الذهبي المحفور"
@@ -153,8 +153,8 @@ export function EntryScreen({ onComplete, onUserInteraction }: EntryScreenProps)
       </div>
 
       {/* Bottom developer credit with deeply engraved golden RED FOX crest */}
-      <footer className="splash-footer-enter relative z-10 pb-6 sm:pb-8 flex flex-col items-center text-center">
-        <div className="w-[78px] h-[78px] sm:w-[86px] sm:h-[86px] rounded-full overflow-hidden flex items-center justify-center crest-fade-mask">
+      <footer className="splash-footer-enter relative z-10 pb-4 sm:pb-6 shrink-0 flex flex-col items-center text-center">
+        <div className="w-[64px] h-[64px] sm:w-[80px] sm:h-[80px] rounded-full overflow-hidden flex items-center justify-center crest-fade-mask">
           <img
             src="/icons/red-fox-emblem.png"
             alt="شعار RED FOX الذهبي المحفور"

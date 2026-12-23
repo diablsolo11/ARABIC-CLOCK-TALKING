@@ -87,7 +87,24 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior-y: contain;
+  overflow-x: hidden;
   transition: background-color 200ms ease, color 200ms ease;
+}
+
+/* Safe area padding helpers for notched phones and Android gesture bars */
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.px-safe {
+  padding-left: max(1rem, env(safe-area-inset-left));
+  padding-right: max(1rem, env(safe-area-inset-right));
 }
 
 .font-display {
@@ -238,11 +255,6 @@ body {
   .app-smooth-enter {
     animation: none !important;
   }
-}
-
-/* Safe area padding helpers for mobile bottom navigation */
-.pb-safe {
-  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 /* Clean accessible range input styling */

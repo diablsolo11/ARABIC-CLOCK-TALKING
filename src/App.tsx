@@ -32,15 +32,26 @@ import {
   stopCurrentSpeech,
   unlockAudioEngine,
 } from './lib/audioEngine';
+import {
+  getDeviceRingerStatus,
+  subscribeDeviceRingerMode,
+  type DeviceRingerStatus,
+} from './lib/ringerMode';
 import { ClockDial } from './components/ClockDial';
 import { EntryScreen } from './components/EntryScreen';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { VoicePicker } from './components/VoicePicker';
 import { SchedulePanel } from './components/SchedulePanel';
 import { HistoryPanel } from './components/HistoryPanel';
+import {
+  APP_UPDATES,
+  CURRENT_APP_VERSION,
+  UpdatesBanner,
+} from './components/UpdatesBanner';
 
 const SETTINGS_STORAGE_KEY = 'arabic_talking_clock_settings_v4';
 const HISTORY_STORAGE_KEY = 'arabic_talking_clock_history_v4';
+const DISMISSED_UPDATE_KEY = 'arabic_talking_clock_dismissed_update';
 const MAX_HISTORY_ITEMS = 40;
 
 const VALID_VOICE_IDS = new Set<VoiceId>(VOICE_PERSONAS.map((v) => v.id));
@@ -83,6 +94,13 @@ export default function App() {
   const [showSplash, setShowSplash] = useState(true);
   const [settings, setSettings] = useState<ClockSettings>(() => loadSettings());
   const [history, setHistory] = useState<AnnouncementLogEntry[]>(() => loadHistory());
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(DISMISSED_UPDATE_KEY);
+    } catch {
+      return null;
+    }
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTabId>('voices');
   const [now, setNow] = useState<Date>(() => new Date());
@@ -90,6 +108,11 @@ export default function App() {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [previewingVoiceId, setPreviewingVoiceId] = useState<VoiceId | null>(null);
   const [previewingChimeId, setPreviewingChimeId] = useState<ChimeId | null>(null);
+  const [deviceRingerStatus, setDeviceRingerStatus] = useState<DeviceRingerStatus>({
+    mode: 'normal',
+    isNormal: true,
+    supported: false,
+  });
 
   const lastTriggeredSlotRef = useRef<string | null>(null);
   const settingsRef = useRef(settings);
@@ -106,6 +129,40 @@ export default function App() {
     const onChange = (e: MediaQueryListEvent) => apply(e.matches);
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Monitor native Android ringer mode: silence clock speech whenever phone is in silent/vibrate mode
+  useEffect(() => {
+    const applyStatus = (status: DeviceRingerStatus) => {
+      setDeviceRingerStatus(status);
+      if (!status.isNormal) {
+        stopCurrentSpeech();
+        setIsSpeaking(false);
+        setPreviewingVoiceId(null);
+      }
+    };
+
+    const syncStatus = () => {
+      void getDeviceRingerStatus().then(applyStatus);
+    };
+
+    syncStatus();
+    const unsubscribe = subscribeDeviceRingerMode(applyStatus);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncStatus();
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    window.addEventListener('focus', syncStatus);
+
+    return () => {
+      unsubscribe();
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      window.removeEventListener('focus', syncStatus);
+    };
   }, []);
 
   // Persist settings & history locally
@@ -231,10 +288,25 @@ export default function App() {
 
       setIsSpeaking(true);
       try {
+        const liveRinger = await getDeviceRingerStatus();
+        setDeviceRingerStatus(liveRinger);
+        if (!liveRinger.isNormal) {
+          stopCurrentSpeech();
+          return;
+        }
+
         unlockAudioEngine();
 
         if (options.withChime !== false && s.chime !== 'none') {
           await playPreChime(s.chime, s.volume);
+        }
+
+        // Re-check right before speaking in case user muted the phone during the pre-chime
+        const ringerAfterChime = await getDeviceRingerStatus();
+        setDeviceRingerStatus(ringerAfterChime);
+        if (!ringerAfterChime.isNormal) {
+          stopCurrentSpeech();
+          return;
         }
 
         await playEmbeddedOfflineTime({
@@ -348,6 +420,24 @@ export default function App() {
     setShowSplash(false);
   }, []);
 
+  const handleDismissUpdates = useCallback((version: string) => {
+    setDismissedUpdateVersion(version);
+    try {
+      localStorage.setItem(DISMISSED_UPDATE_KEY, version);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const handleRestoreBanner = useCallback(() => {
+    setDismissedUpdateVersion(null);
+    try {
+      localStorage.removeItem(DISMISSED_UPDATE_KEY);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const handleToggleEnabled = () => {
     const nextEnabled = !settings.enabled;
     if (nextEnabled) {
@@ -377,6 +467,10 @@ export default function App() {
   );
 
   const handlePreviewChime = useCallback(async (chimeId: ChimeId) => {
+    const liveRinger = await getDeviceRingerStatus();
+    setDeviceRingerStatus(liveRinger);
+    if (!liveRinger.isNormal) return;
+
     unlockAudioEngine();
     setPreviewingChimeId(chimeId);
     try {
@@ -423,22 +517,27 @@ export default function App() {
         />
       )}
 
-      <div className="min-h-screen flex flex-col emerald-app-bg text-[var(--ink)] app-smooth-enter">
+      <UpdatesBanner
+        open={!showSplash && dismissedUpdateVersion !== CURRENT_APP_VERSION}
+        onAcknowledge={handleDismissUpdates}
+      />
+
+      <div className="min-h-[100dvh] w-full flex flex-col emerald-app-bg text-[var(--ink)] app-smooth-enter overflow-x-hidden">
         {/* Clean Minimal Top Bar with Settings button */}
-        <header className="sticky top-0 z-30 h-[60px] md:h-[68px] border-b border-[var(--border)] bg-[var(--canvas)]/90 backdrop-blur-md">
-          <div className="max-w-4xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 pt-safe border-b border-[var(--border)] bg-[var(--canvas)]/90 backdrop-blur-md">
+          <div className="max-w-4xl mx-auto h-[58px] sm:h-[64px] px-safe flex items-center justify-between gap-3">
             <button
               type="button"
               onClick={() => setSettingsOpen(false)}
-              className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-2 sm:gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <img
                 src="/icons/clock-emblem.png"
                 alt=""
                 aria-hidden="true"
-                className="w-9 h-9 rounded-xl border border-[var(--border-strong)] bg-[#07281E]"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl border border-[var(--border-strong)] bg-[#07281E]"
               />
-              <span className="font-display text-xl sm:text-2xl font-bold leading-none text-[var(--ink)]">
+              <span className="font-display text-lg sm:text-2xl font-bold leading-none text-[var(--ink)]">
                 الساعة الناطقة
               </span>
             </button>
@@ -451,7 +550,7 @@ export default function App() {
                 onClick={() => setSettingsOpen((prev) => !prev)}
                 aria-expanded={settingsOpen}
                 aria-label={settingsOpen ? 'العودة إلى الساعة' : 'فتح الإعدادات'}
-                className={`min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`min-h-[40px] sm:min-h-[42px] px-3 sm:px-3.5 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   settingsOpen
                     ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
                     : 'border-[var(--border-strong)] bg-[var(--surface)]/80 text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
@@ -474,10 +573,10 @@ export default function App() {
         </header>
 
         {/* Main Content: either clean Clock + Activation button, or full Settings panel */}
-        <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col justify-center">
+        <main className="flex-1 w-full max-w-4xl mx-auto px-safe py-4 sm:py-8 flex flex-col justify-center">
           {!settingsOpen ? (
             <section className="w-full max-w-lg mx-auto">
-              <div className="w-full rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-5 py-8 sm:px-9 sm:py-10 flex flex-col items-center">
+              <div className="w-full rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-4 py-6 sm:px-9 sm:py-9 flex flex-col items-center">
                 <ClockDial
                   now={now}
                   settings={settings}
@@ -512,24 +611,34 @@ export default function App() {
                 </div>
 
                 {/* Clean subtle single-line status */}
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--ink-muted)]">
-                  <span>{settings.enabled ? 'مفعّل' : 'متوقف'}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>صوت {selectedVoice.name}</span>
-                  {settings.enabled && nextChimeLabel && countdownStr && (
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--ink-muted)] text-center">
+                  {!deviceRingerStatus.isNormal ? (
+                    <span className="text-[var(--accent)] font-medium">
+                      {deviceRingerStatus.mode === 'vibrate'
+                        ? 'الهاتف في وضع الاهتزاز · تتوقف الساعة عن النطق حتى يعود للوضع العام'
+                        : 'الهاتف في وضع الصامت · تتوقف الساعة عن النطق حتى يعود للوضع العام'}
+                    </span>
+                  ) : (
                     <>
+                      <span>{settings.enabled ? 'مفعّل' : 'متوقف'}</span>
                       <span aria-hidden="true">·</span>
-                      <span>
-                        التالي{' '}
-                        <span dir="ltr" className="font-mono-num text-[var(--accent)] font-medium">
-                          {nextChimeLabel}
-                        </span>{' '}
-                        (بعد{' '}
-                        <span dir="ltr" className="font-mono-num">
-                          {countdownStr}
-                        </span>
-                        )
-                      </span>
+                      <span>صوت {selectedVoice.name}</span>
+                      {settings.enabled && nextChimeLabel && countdownStr && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            التالي{' '}
+                            <span dir="ltr" className="font-mono-num text-[var(--accent)] font-medium">
+                              {nextChimeLabel}
+                            </span>{' '}
+                            (بعد{' '}
+                            <span dir="ltr" className="font-mono-num">
+                              {countdownStr}
+                            </span>
+                            )
+                          </span>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
@@ -570,6 +679,14 @@ export default function App() {
                   </p>
                 </div>
               </div>
+
+              {!deviceRingerStatus.isNormal && (
+                <div className="rounded-2xl border border-[var(--border-strong)] bg-[var(--accent-soft)]/50 px-4 py-3 text-xs sm:text-sm text-[var(--accent)]">
+                  {deviceRingerStatus.mode === 'vibrate'
+                    ? 'الهاتف حاليًا في وضع الاهتزاز؛ أعده إلى الوضع العام لتعمل الساعة والأصوات.'
+                    : 'الهاتف حاليًا في وضع الصامت؛ أعده إلى الوضع العام لتعمل الساعة والأصوات.'}
+                </div>
+              )}
 
               {/* Clean segmented switcher inside Settings */}
               <div
@@ -624,12 +741,52 @@ export default function App() {
                   onClear={() => setHistory([])}
                 />
               )}
+
+              {/* Full Changelog Reference inside Settings */}
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--ink)]">
+                    سجل التحديثات (الإصدار {CURRENT_APP_VERSION})
+                  </h2>
+                  {dismissedUpdateVersion === CURRENT_APP_VERSION && (
+                    <button
+                      type="button"
+                      onClick={handleRestoreBanner}
+                      className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      عرض لافتة التحديثات
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-3 pt-1">
+                  {APP_UPDATES.map((item) => (
+                    <div
+                      key={item.version}
+                      className="border-t border-[var(--border)] pt-3 first:border-t-0 first:pt-0 space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[var(--ink)]">
+                          الإصدار {item.version} — {item.title}
+                        </span>
+                        <span className="text-[11px] text-[var(--accent)] shrink-0">
+                          {item.dateLabel}
+                        </span>
+                      </div>
+                      <ul className="space-y-1 pr-3 text-xs text-[var(--ink-muted)] list-disc list-inside leading-relaxed">
+                        {item.changes.map((line, i) => (
+                          <li key={i}>{line}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </section>
           )}
         </main>
 
         {/* Engraved RED FOX footer attribution */}
-        <footer className="pb-6 pt-3 flex flex-col items-center justify-center text-center">
+        <footer className="pb-safe pt-2 px-safe flex flex-col items-center justify-center text-center">
           <div className="flex items-center gap-3 mb-2 w-40" aria-hidden="true">
             <span className="h-px flex-1 bg-gradient-to-l from-[var(--accent)]/45 to-transparent" />
             <span className="w-1.5 h-1.5 rotate-45 border border-[var(--accent)]/60" />

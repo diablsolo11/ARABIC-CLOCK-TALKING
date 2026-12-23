@@ -62,8 +62,8 @@ export function ClockDial({ now, settings, nextChime, isSpeaking }: ClockDialPro
 
   return (
     <div className="flex flex-col items-center">
-      {/* Precision Analog Watch Face */}
-      <div className="relative flex items-center justify-center w-[264px] h-[264px] sm:w-[304px] sm:h-[304px]">
+      {/* Precision Analog Watch Face — scales cleanly across all phone dimensions */}
+      <div className="relative flex items-center justify-center w-[clamp(200px,56vw,296px)] h-[clamp(200px,56vw,296px)] max-h-[38dvh] max-w-[38dvh]">
         {isSpeaking && (
           <>
             <span
@@ -257,10 +257,10 @@ export function ClockDial({ now, settings, nextChime, isSpeaking }: ClockDialPro
       </div>
 
       {/* Digital Tabular Time Readout (12h) */}
-      <div className="mt-5 flex flex-col items-center text-center">
+      <div className="mt-4 sm:mt-5 flex flex-col items-center text-center">
         <span
           dir="ltr"
-          className="font-mono-num text-[clamp(2.5rem,7vw,3.5rem)] leading-none font-semibold tracking-tight text-[var(--ink)]"
+          className="font-mono-num text-[clamp(2.15rem,8vw,3.35rem)] leading-none font-semibold tracking-tight text-[var(--ink)]"
         >
           {digitalTime}
         </span>

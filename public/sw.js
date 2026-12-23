@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arabic-talking-clock-offline-v5';
+const CACHE_NAME = 'arabic-talking-clock-offline-v7';
 const PRECACHE_URLS = [
   '/',
   '/manifest.webmanifest',
