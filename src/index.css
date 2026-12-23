@@ -133,11 +133,110 @@ body {
   animation: subtleBar 0.9s ease-in-out infinite;
 }
 
+@keyframes splashRiseFade {
+  0% {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes splashDividerExpand {
+  0% {
+    opacity: 0;
+    transform: scaleX(0.35);
+  }
+  100% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+}
+
+@keyframes splashEmblemReveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.86);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes splashOrbitSlow {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes splashOrbitReverse {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes appContentEnter {
+  0% {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.splash-title-enter {
+  animation: splashRiseFade 750ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.splash-divider-enter {
+  animation: splashDividerExpand 750ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+.splash-emblem-enter {
+  animation: splashEmblemReveal 850ms cubic-bezier(0.22, 1, 0.36, 1) 200ms both;
+}
+
+.splash-footer-enter {
+  animation: splashRiseFade 750ms cubic-bezier(0.22, 1, 0.36, 1) 360ms both;
+}
+
+.splash-orbit-cw {
+  transform-origin: 140px 140px;
+  animation: splashOrbitSlow 28s linear infinite;
+}
+
+.splash-orbit-ccw {
+  transform-origin: 140px 140px;
+  animation: splashOrbitReverse 36s linear infinite;
+}
+
+.app-smooth-enter {
+  animation: appContentEnter 550ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-voice-ripple,
   .animate-voice-ripple-delay,
-  .voice-bar {
-    animation: none;
+  .voice-bar,
+  .splash-title-enter,
+  .splash-divider-enter,
+  .splash-emblem-enter,
+  .splash-footer-enter,
+  .splash-orbit-cw,
+  .splash-orbit-ccw,
+  .app-smooth-enter {
+    animation: none !important;
   }
 }
 

@@ -6,7 +6,7 @@ export type ChimeId = 'bell' | 'crystal' | 'soft' | 'none';
 
 export type IntervalMinutes = 15 | 30 | 60;
 
-export type TabId = 'clock' | 'voices' | 'schedule' | 'history';
+export type SettingsTabId = 'voices' | 'schedule' | 'history';
 
 export interface VoicePersona {
   id: VoiceId;

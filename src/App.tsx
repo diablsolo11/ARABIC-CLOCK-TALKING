@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Clock, Mic, CalendarClock, History, Play, Square } from 'lucide-react';
+import {
+  Mic,
+  CalendarClock,
+  History,
+  Play,
+  Square,
+  Settings,
+  ArrowRight,
+} from 'lucide-react';
 import type {
   AnnouncementLogEntry,
   ChimeId,
   ClockSettings,
-  TabId,
+  SettingsTabId,
   VoiceId,
 } from './types/clock';
 import { DEFAULT_SETTINGS } from './types/clock';
@@ -12,7 +20,6 @@ import {
   buildArabicTimePhrase,
   formatCountdown,
   formatDigitalTime,
-  formatHourLabel,
   getNextAnnouncementDate,
   isHourQuiet,
 } from './lib/arabicTime';
@@ -66,18 +73,18 @@ function loadHistory(): AnnouncementLogEntry[] {
   }
 }
 
-const NAV_ITEMS: Array<{ id: TabId; label: string; icon: typeof Clock }> = [
-  { id: 'clock', label: 'الساعة', icon: Clock },
+const SETTINGS_TABS: Array<{ id: SettingsTabId; label: string; icon: typeof Mic }> = [
   { id: 'voices', label: 'الأصوات', icon: Mic },
-  { id: 'schedule', label: 'الجدول', icon: CalendarClock },
+  { id: 'schedule', label: 'الجدول والهدوء', icon: CalendarClock },
   { id: 'history', label: 'السجل', icon: History },
 ];
 
 export default function App() {
-  const [entered, setEntered] = useState(false);
+  const [showSplash, setShowSplash] = useState(true);
   const [settings, setSettings] = useState<ClockSettings>(() => loadSettings());
   const [history, setHistory] = useState<AnnouncementLogEntry[]>(() => loadHistory());
-  const [activeTab, setActiveTab] = useState<TabId>('clock');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('voices');
   const [now, setNow] = useState<Date>(() => new Date());
 
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -118,35 +125,34 @@ export default function App() {
     }
   }, [history]);
 
-  // Low-resource UI clock ticker: runs only while the page is visible and entered
+  // Precision exact-second UI clock ticker: keeps digital digits and analog hands 100% in sync while visible
   useEffect(() => {
-    if (!entered) return;
-    const prefersReduced =
-      typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    const intervalMs = prefersReduced ? 1000 : 500;
-    let timerId: number | null = null;
+    let timeoutId: number | null = null;
+    let active = true;
 
-    const startTicker = () => {
-      if (timerId !== null) return;
-      setNow(new Date());
-      timerId = window.setInterval(() => setNow(new Date()), intervalMs);
+    const scheduleTick = () => {
+      if (!active) return;
+      const nowMs = Date.now();
+      setNow(new Date(nowMs));
+      const msToNextSecond = 1000 - (nowMs % 1000) + 8;
+      timeoutId = window.setTimeout(scheduleTick, msToNextSecond);
     };
 
     const stopTicker = () => {
-      if (timerId !== null) {
-        window.clearInterval(timerId);
-        timerId = null;
+      if (timeoutId !== null) {
+        window.clearTimeout(timeoutId);
+        timeoutId = null;
       }
     };
 
     if (document.visibilityState === 'visible') {
-      startTicker();
+      scheduleTick();
     }
 
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        startTicker();
+        stopTicker();
+        scheduleTick();
       } else {
         stopTicker();
       }
@@ -154,10 +160,21 @@ export default function App() {
 
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      active = false;
       stopTicker();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [entered]);
+  }, []);
+
+  // Allow Escape key to return from settings back to the clock
+  useEffect(() => {
+    if (!settingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSettingsOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [settingsOpen]);
 
   const updateSettings = useCallback((patch: Partial<ClockSettings>) => {
     setSettings((prev) => ({ ...prev, ...patch }));
@@ -174,7 +191,7 @@ export default function App() {
 
   // Preload only the single upcoming announcement clips for minimal memory usage
   useEffect(() => {
-    if (!entered || !nextChime) return;
+    if (!nextChime) return;
     const urls = buildClipUrlsForTime(
       nextChime.getHours(),
       nextChime.getMinutes(),
@@ -182,7 +199,7 @@ export default function App() {
       settings.phraseStyle
     );
     void preloadClips(urls);
-  }, [entered, nextChime, settings.voice, settings.phraseStyle]);
+  }, [nextChime, settings.voice, settings.phraseStyle]);
 
   const appendHistory = useCallback((entry: Omit<AnnouncementLogEntry, 'id'>) => {
     setHistory((prev) =>
@@ -248,7 +265,7 @@ export default function App() {
 
   // Single low-power exact-boundary timeout scheduler (zero polling in background!)
   useEffect(() => {
-    if (!entered || !settings.enabled) return;
+    if (!settings.enabled) return;
 
     let timeoutId: number | null = null;
 
@@ -303,18 +320,32 @@ export default function App() {
       if (timeoutId !== null) window.clearTimeout(timeoutId);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [entered, settings.enabled, settings.interval, settings.quietEnabled, settings.quietStartHour, settings.quietEndHour, speakTime]);
+  }, [
+    settings.enabled,
+    settings.interval,
+    settings.quietEnabled,
+    settings.quietStartHour,
+    settings.quietEndHour,
+    speakTime,
+  ]);
 
+  // Unlock Web Audio cleanly on the first pointer or key interaction anywhere in the app
   useEffect(() => {
+    const onFirstGesture = () => {
+      unlockAudioEngine();
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+    window.addEventListener('keydown', onFirstGesture, { once: true });
     return () => {
       stopCurrentSpeech();
+      window.removeEventListener('pointerdown', onFirstGesture);
+      window.removeEventListener('keydown', onFirstGesture);
     };
   }, []);
 
-  const handleEnter = useCallback(() => {
-    unlockAudioEngine();
+  const handleSplashComplete = useCallback(() => {
     setNow(new Date());
-    setEntered(true);
+    setShowSplash(false);
   }, []);
 
   const handleToggleEnabled = () => {
@@ -372,71 +403,81 @@ export default function App() {
     [speakTime]
   );
 
-  if (!entered) {
-    return <EntryScreen onEnter={handleEnter} />;
-  }
-
   const countdownStr =
     nextChime && settings.enabled ? formatCountdown(nextChime.getTime() - now.getTime()) : null;
   const nextChimeLabel = nextChime ? formatDigitalTime(nextChime, false) : null;
 
+  const activateButtonLabel =
+    settings.interval === 60
+      ? 'تفعيل النطق كل ساعة'
+      : settings.interval === 30
+      ? 'تفعيل النطق كل نصف ساعة'
+      : 'تفعيل النطق كل ربع ساعة';
+
   return (
-    <div className="min-h-screen flex flex-col emerald-app-bg text-[var(--ink)]">
-      {/* Clean Top Bar */}
-      <header className="sticky top-0 z-30 h-[58px] md:h-[68px] border-b border-[var(--border)] bg-[var(--canvas)]/90 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-6">
-          <button
-            type="button"
-            onClick={() => setActiveTab('clock')}
-            className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <img
-              src="/icons/clock-emblem.png"
-              alt=""
-              aria-hidden="true"
-              className="w-9 h-9 rounded-xl border border-[var(--border-strong)] bg-[#07281E]"
-            />
-            <span className="font-display text-xl sm:text-2xl font-bold leading-none text-[var(--ink)]">
-              الساعة الناطقة
-            </span>
-          </button>
+    <>
+      {showSplash && (
+        <EntryScreen
+          onComplete={handleSplashComplete}
+          onUserInteraction={unlockAudioEngine}
+        />
+      )}
 
-          <nav
-            aria-label="التنقل الرئيسي"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
-          >
-            {NAV_ITEMS.map((item) => {
-              const active = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveTab(item.id)}
-                  className={`py-1.5 whitespace-nowrap shrink-0 transition-colors border-b-2 cursor-pointer ${
-                    active
-                      ? 'text-[var(--ink)] border-[var(--accent)]'
-                      : 'text-[var(--ink-muted)] border-transparent hover:text-[var(--ink)]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
-          </nav>
+      <div className="min-h-screen flex flex-col emerald-app-bg text-[var(--ink)] app-smooth-enter">
+        {/* Clean Minimal Top Bar with Settings button */}
+        <header className="sticky top-0 z-30 h-[60px] md:h-[68px] border-b border-[var(--border)] bg-[var(--canvas)]/90 backdrop-blur-md">
+          <div className="max-w-4xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(false)}
+              className="inline-flex items-center gap-2.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <img
+                src="/icons/clock-emblem.png"
+                alt=""
+                aria-hidden="true"
+                className="w-9 h-9 rounded-xl border border-[var(--border-strong)] bg-[#07281E]"
+              />
+              <span className="font-display text-xl sm:text-2xl font-bold leading-none text-[var(--ink)]">
+                الساعة الناطقة
+              </span>
+            </button>
 
-          <div className="flex items-center gap-2 shrink-0">
-            <PWAInstallButton />
+            <div className="flex items-center gap-2 shrink-0">
+              <PWAInstallButton />
+
+              <button
+                type="button"
+                onClick={() => setSettingsOpen((prev) => !prev)}
+                aria-expanded={settingsOpen}
+                aria-label={settingsOpen ? 'العودة إلى الساعة' : 'فتح الإعدادات'}
+                className={`min-h-[42px] px-3.5 rounded-xl border text-xs sm:text-sm font-medium inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  settingsOpen
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-strong)] bg-[var(--surface)]/80 text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                }`}
+              >
+                {settingsOpen ? (
+                  <>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    <span>الساعة</span>
+                  </>
+                ) : (
+                  <>
+                    <Settings className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                    <span>الإعدادات</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
 
-      {/* Main Content */}
-      <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-28 md:pb-12">
-        {/* CLOCK VIEW */}
-        {activeTab === 'clock' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
-            <section className="lg:col-span-7 flex flex-col items-center">
-              <div className="w-full rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-5 py-8 sm:px-8 sm:py-10 flex flex-col items-center">
+        {/* Main Content: either clean Clock + Activation button, or full Settings panel */}
+        <main className="flex-1 w-full max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-10 flex flex-col justify-center">
+          {!settingsOpen ? (
+            <section className="w-full max-w-lg mx-auto">
+              <div className="w-full rounded-3xl border border-[var(--border)] bg-[var(--surface)] px-5 py-8 sm:px-9 sm:py-10 flex flex-col items-center">
                 <ClockDial
                   now={now}
                   settings={settings}
@@ -444,7 +485,7 @@ export default function App() {
                   isSpeaking={isSpeaking}
                 />
 
-                <div className="mt-6 w-full max-w-lg text-center">
+                <div className="mt-6 w-full text-center">
                   <p className="font-display text-xl sm:text-2xl leading-relaxed text-[var(--ink)]">
                     «{currentPhrase.displayText}»
                   </p>
@@ -470,15 +511,11 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Unboxed metadata line */}
+                {/* Clean subtle single-line status */}
                 <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 text-xs sm:text-sm text-[var(--ink-muted)]">
-                  <span>{settings.enabled ? 'النطق التلقائي مفعّل' : 'النطق التلقائي متوقف'}</span>
+                  <span>{settings.enabled ? 'مفعّل' : 'متوقف'}</span>
                   <span aria-hidden="true">·</span>
                   <span>صوت {selectedVoice.name}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>توقيت 12 ساعة</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-[var(--accent)] font-medium">مدمج بدون إنترنت</span>
                   {settings.enabled && nextChimeLabel && countdownStr && (
                     <>
                       <span aria-hidden="true">·</span>
@@ -497,12 +534,12 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Single primary action */}
-                <div className="mt-7 w-full max-w-md">
+                {/* Single Activation Button */}
+                <div className="mt-7 w-full">
                   <button
                     type="button"
                     onClick={handleToggleEnabled}
-                    className={`w-full min-h-[52px] px-6 rounded-2xl text-sm sm:text-base font-semibold transition-all inline-flex items-center justify-center gap-2.5 active:scale-[0.99] cursor-pointer ${
+                    className={`w-full min-h-[54px] px-6 rounded-2xl text-sm sm:text-base font-semibold transition-all inline-flex items-center justify-center gap-2.5 active:scale-[0.99] cursor-pointer ${
                       settings.enabled
                         ? 'bg-[var(--surface-subtle)] border border-[var(--border-strong)] text-[var(--ink)] hover:border-[var(--accent)]'
                         : 'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]'
@@ -516,225 +553,106 @@ export default function App() {
                     ) : (
                       <>
                         <Play className="w-4 h-4" aria-hidden="true" />
-                        <span>تفعيل النطق كل ساعة</span>
+                        <span>{activateButtonLabel}</span>
                       </>
                     )}
                   </button>
                 </div>
               </div>
             </section>
-
-            {/* Quick Companion Controls */}
-            <aside className="lg:col-span-5 space-y-6">
-              <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6 space-y-6">
-                <div className="pb-4 border-b border-[var(--border)]">
-                  <h2 className="text-base font-semibold text-[var(--ink)]">إعدادات سريعة</h2>
-                  <p className="mt-1 text-xs text-[var(--ink-muted)]">
-                    المظهر النهاري والليلي يتغيّر تلقائيًا حسب إعداد هاتفك.
+          ) : (
+            <section className="w-full max-w-3xl mx-auto self-start space-y-6 app-smooth-enter">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-bold text-[var(--ink)]">الإعدادات</h1>
+                  <p className="mt-1 text-xs sm:text-sm text-[var(--ink-muted)]">
+                    اختر الصوت، معدل التكرار، ساعات الهدوء، أو راجع سجل النطق.
                   </p>
                 </div>
-
-                {/* Repeat Interval quick segmented switch */}
-                <div className="space-y-2.5">
-                  <span className="text-xs font-medium text-[var(--ink-muted)]">تكرار النطق</span>
-                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[var(--surface-subtle)] border border-[var(--border)]">
-                    {([60, 30, 15] as const).map((val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        onClick={() => updateSettings({ interval: val })}
-                        className={`min-h-[40px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
-                          settings.interval === val
-                            ? 'bg-[var(--surface)] text-[var(--ink)] shadow-sm'
-                            : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
-                        }`}
-                      >
-                        {val === 60 ? 'كل ساعة' : val === 30 ? 'كل 30 د' : 'كل 15 د'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Quick Embedded Male Voice Select */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-[var(--ink-muted)]">الصوت المختار</span>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('voices')}
-                      className="text-xs font-medium text-[var(--accent)] hover:underline cursor-pointer"
-                    >
-                      كل الأصوات الرجالية (5)
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {VOICE_PERSONAS.slice(0, 3).map((v) => {
-                      const active = settings.voice === v.id;
-                      return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          onClick={() => updateSettings({ voice: v.id })}
-                          className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium transition-colors cursor-pointer ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)]/55 text-[var(--ink)]'
-                              : 'border-[var(--border)] text-[var(--ink-muted)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]'
-                          }`}
-                        >
-                          {v.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Volume Slider */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[var(--ink-muted)]">مستوى الصوت</span>
-                    <span className="font-mono-num text-[var(--ink)]">
-                      {Math.round(settings.volume * 100)}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0.1}
-                    max={1}
-                    step={0.05}
-                    value={settings.volume}
-                    onChange={(e) => updateSettings({ volume: Number(e.target.value) })}
-                    className="w-full brass-slider"
-                    aria-label="مستوى الصوت"
-                  />
-                </div>
-
-                {/* Quiet hours toggle */}
-                <div className="pt-4 border-t border-[var(--border)] flex items-center justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-medium text-[var(--ink)]">ساعات الهدوء</p>
-                    <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                      {settings.quietEnabled ? (
-                        <>
-                          صامت من{' '}
-                          <span dir="ltr" className="font-mono-num">
-                            {formatHourLabel(settings.quietStartHour)}
-                          </span>{' '}
-                          إلى{' '}
-                          <span dir="ltr" className="font-mono-num">
-                            {formatHourLabel(settings.quietEndHour)}
-                          </span>
-                        </>
-                      ) : (
-                        'الساعة تنطق طوال اليوم'
-                      )}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={settings.quietEnabled}
-                    onClick={() => updateSettings({ quietEnabled: !settings.quietEnabled })}
-                    className={`min-h-[34px] w-14 rounded-full p-1 transition-colors shrink-0 cursor-pointer ${
-                      settings.quietEnabled ? 'bg-[var(--accent)]' : 'bg-[var(--border-strong)]'
-                    }`}
-                  >
-                    <span
-                      className={`block h-6 w-6 rounded-full bg-white shadow-sm transition-transform ${
-                        settings.quietEnabled ? '-translate-x-6' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
               </div>
-            </aside>
-          </div>
-        )}
 
-        {/* VOICES VIEW */}
-        {activeTab === 'voices' && (
-          <div className="max-w-3xl mx-auto">
-            <VoicePicker
-              settings={settings}
-              isSpeaking={isSpeaking}
-              previewingVoiceId={previewingVoiceId}
-              previewingChimeId={previewingChimeId}
-              onChange={updateSettings}
-              onPreviewVoice={handlePreviewVoice}
-              onPreviewChime={handlePreviewChime}
-              onStopPreview={handleStopPreview}
-            />
-          </div>
-        )}
-
-        {/* SCHEDULE VIEW */}
-        {activeTab === 'schedule' && (
-          <div className="max-w-3xl mx-auto">
-            <SchedulePanel settings={settings} onChange={updateSettings} />
-          </div>
-        )}
-
-        {/* HISTORY VIEW */}
-        {activeTab === 'history' && (
-          <div className="max-w-3xl mx-auto">
-            <HistoryPanel
-              entries={history}
-              onReplay={handleReplayHistory}
-              onClear={() => setHistory([])}
-            />
-          </div>
-        )}
-      </main>
-
-      {/* Subtle engraved RED FOX footer attribution */}
-      <footer className="pb-24 md:pb-8 pt-4 flex flex-col items-center justify-center text-center">
-        <div className="flex items-center gap-3 mb-2 w-40" aria-hidden="true">
-          <span className="h-px flex-1 bg-gradient-to-l from-[var(--accent)]/45 to-transparent" />
-          <span className="w-1.5 h-1.5 rotate-45 border border-[var(--accent)]/60" />
-          <span className="h-px flex-1 bg-gradient-to-r from-[var(--accent)]/45 to-transparent" />
-        </div>
-        <div className="inline-flex items-center gap-2">
-          <div className="w-7 h-7 rounded-full overflow-hidden border border-[var(--border-strong)] bg-[#06241B] shrink-0">
-            <img
-              src="/icons/red-fox-emblem.png"
-              alt="RED FOX"
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <span className="text-xs text-[var(--ink-muted)]">من تطوير</span>
-          <span
-            dir="ltr"
-            className="text-xs font-semibold tracking-[0.22em] text-[var(--accent)]"
-          >
-            RED FOX
-          </span>
-        </div>
-      </footer>
-
-      {/* Mobile Bottom Tab Bar */}
-      <nav
-        aria-label="التنقل السفلي"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-md pb-safe"
-      >
-        <div className="grid grid-cols-4 items-center h-[58px]">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setActiveTab(item.id)}
-                className={`h-full min-h-[44px] flex flex-col items-center justify-center gap-1 transition-colors cursor-pointer ${
-                  active ? 'text-[var(--accent)]' : 'text-[var(--ink-muted)]'
-                }`}
+              {/* Clean segmented switcher inside Settings */}
+              <div
+                role="tablist"
+                aria-label="أقسام الإعدادات"
+                className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl border border-[var(--border)] bg-[var(--surface)]"
               >
-                <Icon className="w-5 h-5" aria-hidden="true" />
-                <span className="text-[11px] font-medium whitespace-nowrap">{item.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
-    </div>
+                {SETTINGS_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const active = settingsTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setSettingsTab(tab.id)}
+                      className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-[var(--accent)] text-[var(--accent-ink)] shadow-sm'
+                          : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {settingsTab === 'voices' && (
+                <VoicePicker
+                  settings={settings}
+                  isSpeaking={isSpeaking}
+                  previewingVoiceId={previewingVoiceId}
+                  previewingChimeId={previewingChimeId}
+                  onChange={updateSettings}
+                  onPreviewVoice={handlePreviewVoice}
+                  onPreviewChime={handlePreviewChime}
+                  onStopPreview={handleStopPreview}
+                />
+              )}
+
+              {settingsTab === 'schedule' && (
+                <SchedulePanel settings={settings} onChange={updateSettings} />
+              )}
+
+              {settingsTab === 'history' && (
+                <HistoryPanel
+                  entries={history}
+                  onReplay={handleReplayHistory}
+                  onClear={() => setHistory([])}
+                />
+              )}
+            </section>
+          )}
+        </main>
+
+        {/* Engraved RED FOX footer attribution */}
+        <footer className="pb-6 pt-3 flex flex-col items-center justify-center text-center">
+          <div className="flex items-center gap-3 mb-2 w-40" aria-hidden="true">
+            <span className="h-px flex-1 bg-gradient-to-l from-[var(--accent)]/45 to-transparent" />
+            <span className="w-1.5 h-1.5 rotate-45 border border-[var(--accent)]/60" />
+            <span className="h-px flex-1 bg-gradient-to-r from-[var(--accent)]/45 to-transparent" />
+          </div>
+          <div className="inline-flex items-center gap-2">
+            <div className="w-7 h-7 rounded-full overflow-hidden border border-[var(--border-strong)] bg-[#06241B] shrink-0">
+              <img
+                src="/icons/red-fox-emblem.png"
+                alt="RED FOX"
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <span className="text-xs text-[var(--ink-muted)]">من تطوير</span>
+            <span
+              dir="ltr"
+              className="text-xs font-semibold tracking-[0.22em] text-[var(--accent)]"
+            >
+              RED FOX
+            </span>
+          </div>
+        </footer>
+      </div>
+    </>
   );
 }

@@ -18,7 +18,7 @@ function polarToCartesian(cx: number, cy: number, radius: number, angleDeg: numb
 }
 
 export function ClockDial({ now, settings, nextChime, isSpeaking }: ClockDialProps) {
-  const seconds = now.getSeconds() + now.getMilliseconds() / 1000;
+  const seconds = now.getSeconds();
   const minutes = now.getMinutes() + seconds / 60;
   const hours = (now.getHours() % 12) + minutes / 60;
 
